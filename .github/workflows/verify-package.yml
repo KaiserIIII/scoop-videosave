@@ -1,0 +1,42 @@
+name: Verify VideoSave distribution
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, MIT
+        with:
+          persist-credentials: false
+      - name: Read the official release metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api repos/KaiserIIII/videosave/releases/latest > "$RUNNER_TEMP/release.json"
+      - name: Verify package against the official release
+        shell: bash
+        run: |
+          set -euo pipefail
+          release="$RUNNER_TEMP/release.json"
+          tag=$(jq -er '.tag_name' "$release")
+          version=${tag#v}
+          file="VideoSave-$version.zip"
+          manifest=bucket/videosave.json
+          jq -e '.architecture["64bit"].url and .architecture["64bit"].hash' "$manifest"
+          url=$(jq -r '.architecture["64bit"].url' "$manifest")
+          sha=$(jq -r '.architecture["64bit"].hash' "$manifest")
+          test "$(jq -r '.version' "$manifest")" = "$version"
+          test "$(jq -r '.extract_dir' "$manifest")" = "VideoSave-$version"
+          test "$(jq -r '.bin[0][0]' "$manifest")" = "Start VideoSave.cmd"
+          test "$(jq -r '.autoupdate.architecture["64bit"].url' "$manifest")" = 'https://github.com/KaiserIIII/videosave/releases/download/v$version/VideoSave-$version.zip'
+          test "$url" = "https://github.com/KaiserIIII/videosave/releases/download/$tag/$file"
+          test "${#sha}" = 64
+          jq -e --arg name "$file" --arg digest "sha256:$sha" \
+            'any(.assets[]; .name == $name and .digest == $digest)' "$release"
+          grep -Fq "VideoSave $version" README.md
